@@ -1,0 +1,151 @@
+﻿Maru Local 1.4.3   |   빌드와 검증
+
+이 프로젝트는 사용자의 Windows PC에서 실행되는 독립적인 C# WinForms 앱입니다.
+대상은 Windows 7 SP1 x86입니다. 64비트 Windows에서는 같은 x86 프로그램을 사용합니다.
+브라우저는 계정 로그인에 사용합니다. 다른 PC, 별도 중계 서버, Node.js, WebView2가 필요하지 않습니다.
+OpenAI의 공식 Codex 앱, Codex CLI, Google Antigravity를 포함하지 않습니다.
+앱을 외부에 배포하거나 상용화하려면 아래 연동 조건과 각 배포물의 라이선스를 확인하세요.
+
+빌드
+
+Windows PowerShell에서 압축을 푼 폴더로 이동합니다. .NET Framework 4.8과 해당 Framework의
+32비트 C# 컴파일러가 필요합니다. 빌드는 개발 PC에서 진행할 수 있습니다.
+
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test
+
+out\Maru.exe와 .build\Checks.exe가 만들어집니다. 실행 파일에 글꼴, 그림, skills 폴더의 SKILL.md 10개와
+참고 자료 60개를 포함합니다. 빌드 시 이름과 설명은 .build\skills.tsv로, 각 글의 제목과 검색어는
+.build\topics.tsv로 정리합니다. 두 색인과 원문은 실행 파일의 별도 리소스이며 외부 데이터베이스가 필요 없습니다.
+글을 추가할 때는 해당 스킬의 references 폴더에 UTF-8 Markdown 형식으로 넣고 SKILL.md에 상대 경로를 적습니다.
+첫 줄은 # 제목, 둘째 줄은 검색어 · 단어, 오류 코드 형식입니다. 소문자 영문·숫자·하이픈으로 파일명을 짓습니다.
+배포본과 같이 정확히 4.8 참조 어셈블리로 제한하려면 아래 NuGet 파일을 ZIP으로 풀고
+build.ps1에 -ReferencePath '.build\net48\build\.NETFramework\v4.8'을 추가합니다.
+https://api.nuget.org/v3-flatcontainer/microsoft.netframework.referenceassemblies.net48/1.0.3/microsoft.netframework.referenceassemblies.net48.1.0.3.nupkg
+
+설치 마법사
+
+Inno Setup 6.7.4의 ISCC.exe와 Korean.isl을 사용했습니다. Microsoft의 오프라인 런타임 설치 파일을
+프로젝트의 .build\ndp48.exe에 놓습니다. 아래 SHA-256과 서명을 확인한 다음 컴파일하세요.
+
+    ISCC.exe Maru.iss
+
+결과는 out\Maru-Setup.exe입니다. 현재 Windows 사용자에게 설치됩니다. .NET Framework 4.8
+이상이 없으면 동의를 받아 동봉한 Microsoft 설치 프로그램을 엽니다. 이때 관리자 권한이 필요할 수
+있습니다. 설치 프로그램을 제거해도 사용자 대화, 설정 및 백업은 남습니다. 자체 코드 서명은 없습니다.
+
+Inno Setup 6.7.4
+https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C
+
+Microsoft .NET Framework 4.8 오프라인 런타임
+https://go.microsoft.com/fwlink/?linkid=2088631
+0A3A390C47E639D0F7FC65B21195FEE6B7F65B066F80F70C60FAB191D14B7E40
+
+검증
+
+1.4.3의 ProjectImageChecks는 모의 이미지 모델로 300장 처리를 검증합니다. 프로젝트 경로 제한,
+사진 순서와 단일 이미지 전송, 중지 후 암호화된 대화에서 복원, 판독 실패와 중복 후보,
+사용자가 요청한 경우의 .xlsx 생성, 시리얼 앞자리 0과 문자 그대로의 셀 값을 검사합니다.
+
+1.4.2의 LongRunChecks는 작은 입력 한도에서 연속 조회 104회 후 최종 답변, 대화 복원,
+40번째 결과에서 직접 중지, 반복 실패와 추가 지시를 검사합니다. DelegateChecks는 최종 답변을
+포함한 보조 조사 32회 경계를 확인합니다. --render에서는 긴 작업의 단계 이동과 화면 자원 해제를 검사합니다.
+
+1.4.1은 모의 계정으로 토큰 갱신 직후 로그아웃, 중지, 네트워크 단절, 잠긴 파일,
+다른 연결의 보존 및 재시작을 검사합니다. LogoutStorageChecks는 중단된 계정 저장본의 정리와
+대화·백업·라이브러리의 바이트 보존을 확인합니다. ResumeLoginChecks는 로그인 실패와 소유자 대조,
+GuestSessionChecks는 임시 로그인과 토큰 갱신 중 파일 비저장을 검사합니다. --render는 공용 PC 버튼과
+앱 종료 시 임시 로그인 종료, 만료·미완료 계정 메뉴, 사이드바와 초안 초기화도 검사합니다.
+
+1.4.2의 SkillTopicChecks와 LibraryChecks는 자료 색인, 선택한 본문과 노출 범위, 중복 요청, 수리 사례 설정,
+세 대화의 동시 조회를 검사합니다. --render에서는 내장 자료 탭 검색, 미리보기, 요청에 넣기도 확인합니다.
+기본 검사에서 웹 응답과 모델 요청은 모의 처리합니다. 임시 폴더에 601 MiB 시험 파일을 생성합니다.
+4 GiB 경계 전송은 NTFS 드라이브의 여유 공간을 확인하고 MARU_CHECK_4GIB 환경 변수를 1로 설정해 실행합니다.
+Checks.exe --render는 여러 대화의 질문 대기, 답변 복원, 동시 실행 한도, 명령 출력 표시도 검사합니다.
+공개 웹은 직접 HTTPS 연결을 사용합니다. 별도 브라우저 엔진이나 검색 API 키가 필요하지 않습니다.
+
+    .\.build\Checks.exe --render --network
+
+    .\.build\Checks.exe --clipboard-ui
+    .\.build\Checks.exe --live-image
+    .\.build\Checks.exe --desktop-native
+    .\.build\Checks.exe --live-desktop
+    .\.build\Checks.exe --live-steering
+
+--live-steering은 기존 마루 계정으로 실제 응답이 시작될 때 후속 지시를 보내고, 임시 폴더에 변경된
+파일명과 내용만 남는지 확인합니다. 실제 플랜 사용량이 반영됩니다.
+
+--desktop-native는 시험용 WinForms 창에서 실제 캡처와 입력을 확인합니다. --live-desktop은
+로그인된 모델에 별도 시험용 창 하나만 제공해 실제 클릭, 문자 및 Enter 입력 후에만 표시되는 임의의
+확인 코드를 검증합니다. 사용자 파일은 사용하지 않으며, 로그인된 플랜 사용량이 반영됩니다.
+
+--clipboard-ui는 별도 클립보드에서 실제 WinForms 붙여넣기를 확인합니다.
+--live-image는 마루에 로그인된 계정의 플랜 사용량을 소모합니다. 화면에만 임의 코드와 파일명을
+그린 시험 이미지를 보내고 답변에서 두 값을 읽었는지 확인합니다. 개인 파일이나 화면은 보내지 않습니다.
+
+검사 프로그램은 임시 폴더와 모의 인증·응답 서버를 사용합니다. 실제 로컬 파일과 PowerShell로
+도구 실행을 확인합니다. --render는 WinForms 화면에서 모델 전환, 추론 강도, 파일 참조, 요청 전송,
+대화 복원 등을 확인하고 예시 화면을 .build에 저장합니다. 화면의 예시 모델은 검사 전용입니다.
+--network는 인증 서버의 공개 정보와 서명 키, 인증 전 모델 주소를 확인합니다. 앱이 만든
+로그인 요청을 실제 인증 서버로 보내 로그인 화면으로 연결되는지 확인하고 동의를 받기 전에
+종료합니다. 이 과정에서 로그인 정보나 모델 사용량이 필요하지 않습니다.
+
+실계정 확인은 마루를 닫은 뒤 .\.build\Checks.exe에 다음 옵션 중 하나를 지정합니다.
+일반 마루와 같은 사용자 프로필을 사용합니다. 브라우저에서 승인하면 이 PC에 저장됩니다.
+검사 출력에는 진행 단계와 HTTP 상태, 모델 개수 등을 표시합니다. 로그인 주소나 토큰은 출력하지
+않습니다. 아래 세 검사는 모델에 요청을 보내지 않습니다. 일반 앱의 ‘환경 검사’도 목록을 확인합니다.
+
+    --live-login          현재 계정으로 연결하거나 기존 등록을 이어갑니다.
+    --live-login-new      이전 등록을 사용하지 않고 새 계정 또는 워크스페이스 연결을 시작합니다.
+    --check-saved-login   브라우저를 열지 않고 저장된 계정으로 모델 목록을 확인합니다.
+    --model-capabilities  계정 모델의 속도와 요약 지원 정보를 조회합니다.
+
+별도 실사용 검사인 --live-progress는 실제 플랜 사용량을 소비합니다. 이 옵션은 현재 폴더 아래
+새 memo-progress 폴더를 만들고 선택한 모델에 메모 앱 작성을 요청합니다. 해당 폴더의 파일 작업만
+허용하며 명령은 거절합니다. 결과와 대화 기록이 남습니다. 일반 빌드나 자동 검사에서는 실행하지 않습니다.
+
+1.4.2 기본 검사는 PC 상태와 파일 속성, 큰 로그 조회, 실행기·자식 창 관찰과 암호화 중간 저장을 포함합니다.
+ConnectionChecks는 이 PC의 루프백 주소에 요청 3개가 동시에 도달하는지 확인합니다.
+--render의 ParallelUiChecks는 동시 작업 3개, 네 번째 초안, 작업별 중지·추가 지시·승인과
+암호화 저장, 화면 접근 순서, 종료 시 남은 작업 정리를 모의 응답으로 검사합니다.
+ShellHealthChecks와 ShellStartupChecks는 셸별 환경 검사, 시작 신호, 시간 초과, 취소를 확인합니다.
+CmdChecks와 ShellRoutingChecks는 실제 CMD 실행, 승인과 거절, PowerShell 장애와 내장 도구 사용,
+중단된 명령을 다른 셸에서 반복하려는 경우의 재확인을 검사합니다. 모델 응답과 장애는 검사 코드에서 재현합니다.
+ContextRetentionChecks는 24,000자씩 13회 읽기, 중간 지시, 대화 재개, 암호화 복원, HTTP 길이 거절 후
+한 번만 재시도하고 기존 작업을 반복하지 않는지 검사합니다. ContextPlannerChecks와 HistoryLookupChecks는
+축약된 과거 결과 재조회와 권한 범위, 입력 보존, 이미지 연결, 과대 입력 중지를 확인합니다.
+ContextUiChecks는 모델 한도와 입력 글자 수 표시, 모델·대화 변경 시 상태 초기화를 확인합니다.
+컨텍스트 조정은 입력 배열의 JSON 글자 수 기준입니다. 명시된 모델 한도가 있으면 지침·응답·이미지용
+여유를 남기고 남은 토큰당 1.5자로 추정합니다. 상한은 30만 자이며 실제 토큰 계산기는 포함하지 않습니다.
+--render는 긴 대화 페이지 이동, 스크롤 좌표, ‘이 PC 점검’ 시작과 프로그램 선택을 함께 검증합니다.
+--desktop-native는 별도 시험용 프로그램의 표준 컨트롤 조회, 휠 입력, 창 활성화·이동도 검사합니다.
+배포 후보는 Windows 11 Education x64에서 .NET Framework 4.8 참조로 x86 빌드했습니다.
+1.4.2에서 모델 응답은 모의 서버로 검증했습니다. 이전 빌드의 실계정 검증 결과는 Verification.txt에 있습니다.
+Windows 7 SP1 실기에서의 1.4.2 성능 및 호환성은 미검증입니다.
+
+연동 문서
+
+https://developers.openai.com/siwc/token-sharing-open-source
+https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference
+https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations
+https://learn.microsoft.com/en-us/dotnet/framework/get-started/system-requirements
+
+구현을 검토할 때 살펴본 공개 프로젝트
+
+https://github.com/MC5lan/WIN7Harness
+https://github.com/HaiKuoTianKong179/codex-win7-port
+https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/core/tools/edit.ts
+
+화면 자산
+
+assets\Regular.ttf, assets\Bold.ttf는 Pretendard입니다. SIL Open Font License 1.1 전문은
+assets\Pretendard-LICENSE.txt와 앱 계정 메뉴에서 확인할 수 있습니다.
+https://github.com/orioncactus/pretendard
+
+assets\chatgpt.png는 OpenAI Sign in with ChatGPT DevKit의 로그인 버튼용 마크입니다.
+https://github.com/openai/sign-in-with-chatgpt-devkit
+
+assets\folder.png는 내장 ImageGen 도구로 만든 마루의 폴더 그림입니다.
+assets\Maru.ico에도 같은 그림을 사용했습니다. 아래는 생성할 때 사용한 원문입니다.
+
+Create one original premium 3D illustration for the welcome screen of Maru, a friendly Korean desktop coding assistant. Square composition with a real transparent background. A beautifully simple, tactile, slightly open vivid azure-blue file folder, seen from a gentle front three-quarter angle, subtly tilted, with two pearly white and pale sky blue rounded document sheets peeking out. On the blue front is a single large raised white terminal prompt glyph >_ in two bold rounded strokes. A single small glossy four-point blue sparkle floats just above and to the right of the folder. Sophisticated softly rounded edges, smooth satin molded resin with gently translucent blue edges, luminous studio highlights from the upper left, subtle rich blue ambient occlusion in the folds, soft transparent contact shadow immediately beneath. Restrained, delightful, precise industrial design, like a polished contemporary Korean mobile banking 3D pictogram. A clean readable silhouette, compact unified composition, object fills about 82 percent of the square and is completely in frame. No floor, background, square icon tile, outlines, patterns, characters, letters, extra text, logos, labels, or watermark. Only the folder, the sheets, its white >_ glyph and one small sparkle.

@@ -1,0 +1,26 @@
+# Local build and release files
+/.build/
+/out/
+/bin/
+/obj/
+*.exe
+*.pdb
+*.log
+*.user
+*.suo
+/.vs/
+# Local sessions, configuration and work files
+/.codex-attachments/
+/.codex/
+.env
+.env.*
+*.pfx
+*.key
+*.pem
+*.bak
+*.tmp
+Thumbs.db
+Desktop.ini
+/memo-*/
+/FolderCompare/
+/Win7IeSwitch/
