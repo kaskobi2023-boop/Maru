@@ -198,6 +198,8 @@ namespace Maru
             bool announced = false;
             bool triedDefaults = false;
             var projectImages = new ProjectImages(workspace, history);
+            bool canExport = SupportsProjectImages && !readOnly;
+            bool exportAsked = canExport && ProjectImages.WorkbookRequested(prompt);
             IEnumerable<object> offered = Readers.Concat(InspectionTools);
             if (!readOnly) offered = offered.Concat(Actions).Concat(WorkTools);
             if (SupportsProjectImages) {
@@ -235,7 +237,12 @@ namespace Maru
             var photoReasoning = new List<int>();
             for (int round = 0; MaxRounds == 0 || round < MaxRounds;) {
                 cancel.ThrowIfCancellationRequested();
-                if (await ApplySteering(steering, turn)) failures.Reset();
+                string[] notes = await ApplySteering(steering, turn);
+                if (notes != null) {
+                    failures.Reset();
+                    if (canExport)
+                        foreach (string note in notes) exportAsked = ProjectImages.WorkbookRequested(note, exportAsked);
+                }
                 var photo = projectImages.Current;
                 int imageCount = (attached == null ? 0 : attached.Length) + (desktop != null && desktop.LatestImage != null ? 1 : 0)
                     + (photo == null ? 0 : 1);
@@ -254,7 +261,6 @@ namespace Maru
                     announced = true;
                 }
                 var available = offered.ToList();
-                bool exportAsked = SupportsProjectImages && !readOnly && ProjectImages.WorkbookRequested(turn.OfType<Obj>());
                 if (exportAsked) available.Add(PhotoExport);
                 if (shells.PowerShell) available.Add(PowerShellTool);
                 if (shells.Cmd) available.Add(CmdTool);
@@ -539,11 +545,11 @@ namespace Maru
             else checkpoint();
         }
 
-        private async Task<bool> ApplySteering(TurnSteering steering, List<object> turn)
+        private async Task<string[]> ApplySteering(TurnSteering steering, List<object> turn)
         {
-            if (steering == null) return false;
+            if (steering == null) return null;
             string[] notes = steering.PendingText();
-            if (notes.Length == 0) return false;
+            if (notes.Length == 0) return null;
             int previous = turn.Count;
             foreach (string note in notes) turn.Add(new Obj { { "role", "user" }, { "content", note } });
             try { await SaveProgress(); }
@@ -553,7 +559,7 @@ namespace Maru
             }
             steering.Acknowledge(notes.Length);
             foreach (string note in notes) log("steering", note);
-            return true;
+            return notes;
         }
 
         private static Obj ForHistory(Obj item)

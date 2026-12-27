@@ -1,4 +1,4 @@
-param([switch]$Test, [string]$ReferencePath)
+param([switch]$Test, [string]$ReferencePath, [switch]$ProjectImagesOnly)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
@@ -57,11 +57,12 @@ if ($ReferencePath) {
 }
 & $compiler @options /target:winexe /win32manifest:src\app.manifest /out:out\Maru.exe @sources
 if ($LASTEXITCODE) { throw 'Maru build failed' }
-if ($Test) {
+if ($Test -or $ProjectImagesOnly) {
     $null = New-Item -ItemType Directory -Force -Path '.build'
     $testSources = @(Get-ChildItem -LiteralPath 'tests' -Filter '*.cs' | ForEach-Object { $_.FullName })
     & $compiler @options /target:exe /main:Maru.Checks /out:.build\Checks.exe @sources @testSources
     if ($LASTEXITCODE) { throw 'Test build failed' }
-    & .\.build\Checks.exe
+    if ($ProjectImagesOnly) { & .\.build\Checks.exe --project-images }
+    else { & .\.build\Checks.exe }
     if ($LASTEXITCODE) { throw 'Checks failed' }
 }

@@ -38,12 +38,19 @@ namespace Maru
         private const int BatchLimit = 2000, PageSize = 20;
         // Decode at most one large project photo at a time, even with three active chats.
         private static readonly SemaphoreSlim Decoder = new SemaphoreSlim(1, 1);
-        private static readonly Regex WorkbookWord = new Regex(@"엑셀|\bexcel\b|\.xlsx\b", RegexOptions.IgnoreCase);
+        private static readonly Regex WorkbookWord = new Regex(@"엑셀|\bexcel(?![a-z0-9_])|\.xlsx(?![a-z0-9_])", RegexOptions.IgnoreCase);
         private static readonly Regex WorkbookAction = new Regex(
             @"저장|생성|만들|정리|내보내|내보내기|출력|작성|변환|\b(?:export|save|write|create|generate)\b",
             RegexOptions.IgnoreCase);
         private static readonly Regex NoWorkbook = new Regex(
-            @"요청\s*(?:시|할\s*때|하면)|경우에만|지\s*(?:마|않)|필요\s*없|빼\s*줘|금지|없[이어]|말고|나중에|방법|만드는\s*법|어떻게|가능(?:한지|할까)|\b(?:not|without|never|unless|only if|how to)\b",
+            @"요청\s*(?:시|할\s*때|하면)|경우에만|지\s*(?:마|말|않)|필요[가도는]?\s*없|빼\s*줘|금지|없[이어]|말고|나중에|" +
+            @"취소|보류|중지|그만|됐어|안\s*(?:만들|저장|생성|내보내|해|하|할|써|줘)|" +
+            @"방법|만드는\s*법|어떻게|가능(?:한지|할까|해|한가)|수\s*있(?:어|나|니|는지|을까)|" +
+            @"\b(?:not|without|never|unless|only if|how to|don['’]?t|cancel|skip|stop)\b",
+            RegexOptions.IgnoreCase);
+        private static readonly Regex CancelExport = new Regex(
+            @"^(?:아니\s*)?(?:파일[은을]?\s*)?(?:저장[은을]?\s*|내보내기[는를]?\s*)?(?:취소|보류|그만|하지\s*마|만들지\s*마)|" +
+            @"^(?:cancel|skip|stop)\s+(?:the\s+)?(?:export|save)\b|^(?:don['’]?t|do not)\s+(?:save|export)\b",
             RegexOptions.IgnoreCase);
 
         private readonly Workspace workspace;
@@ -66,16 +73,16 @@ namespace Maru
         internal static bool IsReader(string name) { return CanPreview(name) || name == "image_batch_results"; }
         internal void ReleaseImage() { Current = null; }
 
-        internal static bool WorkbookRequested(IEnumerable<Obj> messages)
+        // Only the typed prompt and accepted steering notes can change this turn's export permission.
+        internal static bool WorkbookRequested(string message, bool requested = false)
         {
-            foreach (string message in messages.Where(m => m.Text("role") == "user").Select(m => m.Text("content")).Reverse()) {
-                var clauses = Regex.Split(message, @"[\r\n!?;,。！？]+|\.(?!xlsx\b)",
-                    RegexOptions.IgnoreCase).Where(clause => WorkbookWord.IsMatch(clause)).ToArray();
-                if (clauses.Any(NoWorkbook.IsMatch)) return false;
-                if (clauses.Any(WorkbookAction.IsMatch)) return true;
-                // An unrelated follow-up can leave the in-flight request in force.
+            foreach (string clause in Regex.Split(message ?? "", @"[\r\n!?;,。！？]+|\.(?!xlsx(?![a-z0-9_]))", RegexOptions.IgnoreCase)) {
+                if (CancelExport.IsMatch(clause.Trim())) return false;
+                if (!WorkbookWord.IsMatch(clause)) continue;
+                if (NoWorkbook.IsMatch(clause)) return false;
+                if (WorkbookAction.IsMatch(clause)) requested = true;
             }
-            return false;
+            return requested;
         }
 
         internal string ModelProgress {

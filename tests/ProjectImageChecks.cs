@@ -103,6 +103,61 @@ namespace Maru
             } };
         }
 
+        private static async Task CheckExportConsent(string dir, ChatRecord record)
+        {
+            const string request = "판독 결과를 엑셀로 저장해 줘";
+            Checks.Assert(new[] { "엑셀은 안 만들어도 돼", "엑셀로 저장 안 해도 돼", "엑셀 생성은 나중에",
+                "엑셀 저장 취소해", "엑셀 취소해", "엑셀 저장 보류", "저장 취소해", "파일 저장하지 마", "Don't save to Excel" }
+                .All(text => !ProjectImages.WorkbookRequested(text, true)), "negative and deferred instructions revoke an earlier export request");
+            Checks.Assert(!ProjectImages.WorkbookRequested("엑셀로 저장할 수 있어?") &&
+                !ProjectImages.WorkbookRequested("엑셀은 만들 필요가 없어") &&
+                !ProjectImages.WorkbookRequested("엑셀로 저장해 줘. 아니, 저장 취소해"),
+                "capability questions and withdrawn instructions do not authorize export");
+            Checks.Assert(ProjectImages.WorkbookRequested("결과.xlsx로 저장해 줘") &&
+                ProjectImages.WorkbookRequested("시리얼 앞자리 0은 꼭 유지해", true) &&
+                ProjectImages.WorkbookRequested(request, ProjectImages.WorkbookRequested("엑셀 취소", true)),
+                "file extension, unrelated steering and explicit reauthorization preserve intended export");
+
+            var inbox = new TurnSteering();
+            int approvals = 0;
+            var area = new Workspace(dir, Path.Combine(dir, "backups"), review => {
+                approvals++;
+                string error;
+                if (!inbox.TryQueue("엑셀 저장 취소해", out error)) throw new Exception(error);
+                return true;
+            }, delegate { });
+            using (var service = new Service(new Endpoint { Reply = (body, n) => {
+                if (n == 1) {
+                    Checks.Assert(Offers(body, "image_batch_export"), "export is available before withdrawal during file review");
+                    return new[] { Call("image_batch_export", "withdraw", PathArg(Export)) };
+                }
+                if (n == 2) {
+                    Checks.Assert(!Offers(body, "image_batch_export"), "withdrawal removes export from the next request");
+                    return new[] { Call("image_batch_export", "retry-after-withdrawal", PathArg(Export)) };
+                }
+                Checks.Assert(body.Items("input").Last().Text("output").Contains("명시적으로"),
+                    "an unoffered export retry cannot bypass withdrawal");
+                return new[] { Final() };
+            } })) await Worker(service, area, record).Ask(request, "fixture", Access, CancellationToken.None, steering: inbox);
+            Checks.Assert(approvals == 1 && !Directory.EnumerateFiles(dir, "*.xlsx").Any(),
+                "withdrawal during approval leaves no workbook and no second approval");
+
+            string path = Path.Combine(dir, "엑셀저장.png");
+            File.Copy(Path.Combine(dir, Relative(1)), path);
+            using (var service = new Service(new Endpoint { Reply = (body, n) => {
+                Checks.Assert(!Offers(body, "image_batch_export"), "an attachment name cannot grant export permission");
+                return new[] { Final() };
+            } })) await Worker(service, area, record).Ask("사진을 봐 줘", "fixture", Access, CancellationToken.None,
+                images: new[] { ChatImage.FromFile(path) });
+        }
+
+        private static XmlDocument Part(ZipArchive zip, string path)
+        {
+            var doc = new XmlDocument();
+            using (var stream = zip.GetEntry(path).Open()) doc.Load(stream);
+            return doc;
+        }
+
         internal static async Task Run(string root)
         {
             string dir = Directory.CreateDirectory(Path.Combine(root, "project photos")).FullName;
@@ -150,6 +205,8 @@ namespace Maru
             Checks.Assert(record.ImageBatch.Rows.Select(row => row.Path).SequenceEqual(Enumerable.Range(1, Total).Select(Relative)) &&
                 !Directory.EnumerateFiles(dir, "*.xlsx").Any(), "300 ordered rows survive resumption and no workbook is generated during extraction");
 
+            await CheckExportConsent(dir, record);
+
             using (var service = new Service(new Endpoint { Reply = (body, n) => {
                 if (n == 1) {
                     Checks.Assert(!Offers(body, "image_batch_export"), "workbook tool is hidden when Excel is conditional");
@@ -169,16 +226,48 @@ namespace Maru
             } })) await Worker(service, area, record).Ask("저장된 결과를 엑셀로 정리해 줘", "fixture", Access, CancellationToken.None);
             using (var stream = File.OpenRead(Path.Combine(dir, Export)))
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Read)) {
-                var sheet = new XmlDocument();
-                using (var part = zip.GetEntry("xl/worksheets/sheet1.xml").Open()) sheet.Load(part);
+                var sheet = Part(zip, "xl/worksheets/sheet1.xml");
                 var ns = new XmlNamespaceManager(sheet.NameTable);
                 ns.AddNamespace("x", "http://schemas.openxmlformats.org/spreadsheetml/2006/main");
-                Checks.Assert(zip.Entries.Count == 5 && sheet.SelectNodes("//x:row", ns).Count == Total + 1 &&
+                ns.AddNamespace("r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships");
+                Checks.Assert(sheet.SelectNodes("//x:row", ns).Count == Total + 1 &&
                     sheet.SelectSingleNode("//x:c[@r='B2']/x:is/x:t", ns).InnerText == "00002345" &&
                     sheet.SelectSingleNode("//x:c[@r='B4']/x:is/x:t", ns).InnerText == "=1+1" &&
                     sheet.SelectNodes("//x:f", ns).Count == 0 &&
                     sheet.SelectSingleNode("//x:c[@r='F2']/x:is/x:t", ns).InnerText == "중복 후보",
                     "requested workbook contains all rows and preserves leading zeroes, literal formulas and duplicate flags");
+                var review = Part(zip, "xl/worksheets/sheet2.xml");
+                Checks.Assert(Part(zip, "xl/workbook.xml").SelectSingleNode("//x:sheet[@name='재확인' and @r:id='rId2']", ns) != null &&
+                    Part(zip, "xl/_rels/workbook.xml.rels").SelectSingleNode("//*[@Id='rId2' and @Target='worksheets/sheet2.xml']") != null &&
+                    Part(zip, "[Content_Types].xml").SelectSingleNode("//*[@PartName='/xl/worksheets/sheet2.xml']") != null,
+                    "workbook links the review worksheet with its content type");
+                Checks.Assert(review.SelectNodes("//x:row/x:c[1]", ns).Cast<XmlNode>().Skip(1).Select(c => c.InnerText)
+                    .SequenceEqual(new[] { 1, 2, 4, 5, Invalid }.Select(Relative)) &&
+                    review.SelectSingleNode("//x:c[@r='B2']", ns).InnerText == "00002345",
+                    "review lists both duplicate candidates, unclear, missing and broken photos in the original order");
+                Checks.Assert(new[] { sheet, review }.All(doc =>
+                    doc.SelectSingleNode("//x:pane[@state='frozen' and @ySplit='1']", ns) != null &&
+                    doc.SelectNodes("//x:col[@customWidth='1']", ns).Count == 7 &&
+                    doc.SelectSingleNode("//x:autoFilter/@ref", ns).Value == "A1:G" + doc.SelectNodes("//x:row", ns).Count),
+                    "each sheet freezes its header and filters its own rows");
+            }
+            var clean = new[] { new ImageLabel { Path = "ok.png", Status = "read", Serial = "00001" } };
+            using (var stream = new MemoryStream(ImageWorkbook.Build(clean, CancellationToken.None)))
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Read)) {
+                Checks.Assert(zip.GetEntry("xl/worksheets/sheet2.xml") == null &&
+                    !Part(zip, "xl/workbook.xml").OuterXml.Contains("재확인") &&
+                    !Part(zip, "xl/_rels/workbook.xml.rels").OuterXml.Contains("sheet2.xml") &&
+                    !Part(zip, "[Content_Types].xml").OuterXml.Contains("sheet2.xml"),
+                    "clean results have no empty review sheet or dangling references");
+            }
+            var repeated = new[] { new ImageLabel { Path = "a.png", Status = "read", Serial = "=Ab" },
+                new ImageLabel { Path = "b.png", Status = "read", Serial = "=aB" } };
+            using (var stream = new MemoryStream(ImageWorkbook.Build(repeated, CancellationToken.None)))
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Read)) {
+                var review = Part(zip, "xl/worksheets/sheet2.xml");
+                Checks.Assert(review.GetElementsByTagName("row").Count == 3 && review.GetElementsByTagName("f").Count == 0 &&
+                    review.InnerText.Contains("=Ab") && review.InnerText.Contains("=aB"),
+                    "case-insensitive duplicates retain the two original literal serials on the review sheet");
             }
         }
     }
