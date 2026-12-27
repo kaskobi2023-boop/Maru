@@ -96,9 +96,26 @@ namespace Maru
             return text.Length <= 240 ? text : text.Substring(0, Char.IsHighSurrogate(text[239]) ? 239 : 240) + "…";
         }
 
-        internal static string Read(Obj args, CancellationToken cancel)
+        internal static string Read(Obj args, CancellationToken cancel, Func<ServiceController[]> getServices = null)
         {
             string section = args.Require("section").ToLowerInvariant();
+            cancel.ThrowIfCancellationRequested();
+            try {
+                return ReadPage(section, args, cancel, getServices);
+            } catch (Exception e) {
+                // The service manager can wrap ERROR_ACCESS_DENIED. Registry reads may fail during enumeration.
+                var error = (e is InvalidOperationException ? e.InnerException : e) as Win32Exception;
+                if (!(e is UnauthorizedAccessException || e is System.Security.SecurityException ||
+                    (error != null && error.NativeErrorCode == 5))) throw;
+                cancel.ThrowIfCancellationRequested();
+                return Json.Encode(new { section, available = false, error = "access_denied",
+                    message = "현재 권한으로 이 항목을 조회할 수 없습니다. 해당 항목이 없는 것으로 판단하지 마세요.",
+                    entries = new string[0], next = -1, skipped = 0 });
+            }
+        }
+
+        private static string ReadPage(string section, Obj args, CancellationToken cancel, Func<ServiceController[]> getServices)
+        {
             string query = args.Text("query").Trim();
             if (args.ContainsKey("query") && !(args.Value("query") is string))
                 throw new ArgumentException("query는 텍스트로 입력하세요.");
@@ -109,7 +126,7 @@ namespace Maru
             IEnumerable<string> rows;
             switch (section) {
                 case "processes": rows = Processes(cancel); break;
-                case "services": rows = Services(cancel); break;
+                case "services": rows = Services(getServices == null ? ServiceController.GetServices() : getServices(), cancel); break;
                 case "apps": rows = Apps(cancel, () => skipped++); break;
                 case "network": rows = Network(cancel); break;
                 case "registry32": case "registry64":
@@ -142,9 +159,8 @@ namespace Maru
             } finally { foreach (var p in processes) p.Dispose(); }
         }
 
-        private static IEnumerable<string> Services(CancellationToken cancel)
+        private static IEnumerable<string> Services(ServiceController[] services, CancellationToken cancel)
         {
-            var services = ServiceController.GetServices();
             try {
                 foreach (var svc in services) {
                     cancel.ThrowIfCancellationRequested();

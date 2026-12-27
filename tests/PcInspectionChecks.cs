@@ -1,8 +1,10 @@
 using System;
 using System.Collections;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.ServiceProcess;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -81,6 +83,19 @@ namespace Maru
                     Entries(page).All(s => s.Length <= 241) && (page.Number("next") == 60 || page.Number("next") == -1),
                     "bounded native " + section + " results");
             }
+            foreach (var error in new Exception[] { new Win32Exception(5), new InvalidOperationException("fixture", new Win32Exception(5)),
+                new System.Security.SecurityException(), new UnauthorizedAccessException() }) {
+                var denied = Json.Parse(PcInspection.Read(Query("services"), None, () => { throw error; }));
+                Checks.Assert(denied.Text("section") == "services" && Object.Equals(denied.Value("available"), false) &&
+                    denied.Text("error") == "access_denied" && denied.Text("message").Contains("권한") &&
+                    Entries(denied).Length == 0 && denied.Number("next") == -1, "service access denial is explicit and final");
+            }
+            var noServices = Json.Parse(PcInspection.Read(Query("services"), None, () => new ServiceController[0]));
+            Checks.Assert(!noServices.ContainsKey("error") && !noServices.ContainsKey("available") &&
+                Entries(noServices).Length == 0 && noServices.Number("next") == -1, "empty service inventory remains a successful query");
+            await Reject<InvalidOperationException>(() => Task.FromResult(PcInspection.Read(Query("services"), None,
+                () => { throw new InvalidOperationException("fixture", new Win32Exception(1722)); })),
+                "other service manager failures remain visible");
             var empty = Json.Parse(await work.Run("pc_inspect", Query("processes", Guid.NewGuid().ToString("N")), None));
             Checks.Assert(Entries(empty).Length == 0 && empty.Number("next") == -1, "unmatched native filter returns a final empty page");
             const string services = @"HKLM\SYSTEM\CurrentControlSet\Services";
